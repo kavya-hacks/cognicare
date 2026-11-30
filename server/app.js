@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDb } from './db.js';
-import { hashSecret, checkSecret, signToken, verifyToken, loadSecret, createLimiter } from './auth.js';
+import { hashSecret, checkSecret, signToken, verifyToken, loadSecret, createLimiter, pinTag } from './auth.js';
 import { avatarSvg } from './avatar.js';
 import { GAME_TYPES } from './seed.js';
 import * as R from './logic/rules.js';
@@ -15,7 +15,9 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const fail = (status, msg, extra) => { throw new HttpError(status, msg, extra); };
 
-export function createApp({ dataFile, dataDir, publicDir, now = () => new Date() }) {
+// trustProxy: only read X-Forwarded-For when a reverse proxy you control sets it (TRUST_PROXY=1).
+// Otherwise any client could send a fresh fake IP on every try and never hit the login lock.
+export function createApp({ dataFile, dataDir, publicDir, now = () => new Date(), trustProxy = process.env.TRUST_PROXY === '1' }) {
   const db = createDb(dataFile);
   const SECRET = loadSecret(dataDir);
   const limiter = createLimiter();
@@ -42,9 +44,20 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
   // ---------------- helpers ----------------
   const publicUser = (u) => {
     if (!u) return null;
-    const { pass_hash, pin_hash, ...rest } = u;
+    const { pass_hash, pin_hash, pin_tag, token_v, ...rest } = u;
     return rest;
   };
+  // One HMAC lookup + one scrypt check, instead of scrypt against every patient.
+  // Patients created before pin_tag existed are found by the old scan once, then tagged.
+  function findPatientByPin(pin) {
+    const tag = pinTag(pin, SECRET);
+    const hit = db.find('users', (u) => u.role === 'patient' && u.pin_tag === tag);
+    if (hit) return checkSecret(pin, hit.pin_hash) ? hit : null;
+    const legacy = db.find('users', (u) => u.role === 'patient' && !u.pin_tag && checkSecret(pin, u.pin_hash));
+    if (legacy) db.update('users', legacy.id, { pin_tag: tag });
+    return legacy || null;
+  }
+  const issueToken = (u) => signToken({ uid: u.id, role: u.role, tv: u.token_v || 0 }, SECRET);
   function canAccess(user, patientId) {
     if (user.role === 'admin') return true;
     if (user.role === 'patient') return user.id === patientId;
@@ -136,40 +149,79 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
 
   // --- auth ---
   on('POST', '/api/auth/login', null, ({ body, ip }) => {
-    const key = ip;
+    const isPinLogin = body.pin != null;
+    const email = String(body.email || '').trim().toLowerCase();
+    // PIN tries are locked per device/IP. Email tries are locked per IP + account, so one
+    // family member's typos don't lock everyone else on the same home or care-home network.
+    const key = isPinLogin ? `pin:${ip}` : `email:${ip}:${email}`;
     const wait = limiter.check(key);
     if (wait) fail(429, `Too many tries. Please wait ${wait} seconds.`, { wait });
     let user;
-    if (body.pin != null) {
+    if (isPinLogin) {
       if (!V.isPin(String(body.pin))) fail(400, 'PIN must be 4 digits.');
-      user = db.find('users', (u) => u.role === 'patient' && checkSecret(String(body.pin), u.pin_hash));
+      user = findPatientByPin(String(body.pin));
     } else {
-      const email = String(body.email || '').trim().toLowerCase();
       const u = db.find('users', (x) => x.email && x.email.toLowerCase() === email);
       if (u && checkSecret(String(body.password || ''), u.pass_hash)) user = u;
     }
     if (!user) {
       limiter.fail(key);
       const w = limiter.check(key);
-      fail(401, w ? `Too many tries. Please wait ${w} seconds.` : body.pin != null ? 'That PIN did not match. Please try again.' : 'Email or password is incorrect.', { wait: w });
+      fail(401, w ? `Too many tries. Please wait ${w} seconds.` : isPinLogin ? 'That PIN did not match. Please try again.' : 'Email or password is incorrect.', { wait: w });
     }
     limiter.ok(key);
-    return { token: signToken({ uid: user.id, role: user.role }, SECRET), user: publicUser(user) };
+    return { token: issueToken(user), user: publicUser(user) };
   });
 
-  on('POST', '/api/auth/register', null, ({ body }) => {
+  // "PIN taken" tells the caller that PIN belongs to a real patient, so every such answer
+  // (at registration or PIN change) counts as a wrong PIN try for that IP. That way these
+  // endpoints are no faster for guessing PINs than the login screen.
+  function claimPin(pin, ip, selfId = null) {
+    const key = `pin:${ip}`;
+    const wait = limiter.check(key);
+    if (wait) fail(429, `Too many tries. Please wait ${wait} seconds.`, { wait });
+    const owner = findPatientByPin(pin);
+    if (owner && owner.id !== selfId) {
+      limiter.fail(key);
+      fail(409, 'PIN already in use.', { errors: { pin: 'This PIN is taken — please choose another one.' } });
+    }
+    return { pin_hash: hashSecret(pin), pin_tag: pinTag(pin, SECRET) };
+  }
+
+  on('POST', '/api/auth/register', null, ({ body, ip }) => {
     const e = V.validateRegister(body);
     if (Object.keys(e).length) fail(400, 'Please fix the highlighted fields.', { errors: e });
     if (db.find('users', (u) => u.email && u.email.toLowerCase() === body.email.trim().toLowerCase())) fail(409, 'This email is already registered.', { errors: { email: 'This email is already registered. Please log in.' } });
-    if (db.find('users', (u) => u.role === 'patient' && checkSecret(body.pin, u.pin_hash))) fail(409, 'PIN already in use.', { errors: { pin: 'This PIN is taken — please choose another one.' } });
+    const pinFields = claimPin(body.pin, ip);
     const cg = db.insert('users', { role: 'caregiver', name: body.caregiverName.trim(), email: body.email.trim(), pass_hash: hashSecret(body.password), phone: body.phone || '', avatar: avatarSvg(body.caregiverName) });
     const levels = Object.fromEntries(GAME_TYPES.map((g) => [g, 1]));
-    const pt = db.insert('users', { role: 'patient', name: body.patientName.trim(), age: Number(body.patientAge), stage: 'mild', pin_hash: hashSecret(body.pin), baseline_score: 70, levels, voice_on: true, avatar: avatarSvg(body.patientName, { grey: true }) });
+    const pt = db.insert('users', { role: 'patient', name: body.patientName.trim(), age: Number(body.patientAge), stage: 'mild', ...pinFields, baseline_score: 70, levels, voice_on: true, avatar: avatarSvg(body.patientName, { grey: true }) });
     db.insert('links', { patient_id: pt.id, user_id: cg.id, kind: 'caregiver' });
-    return { token: signToken({ uid: cg.id, role: cg.role }, SECRET), user: publicUser(cg) };
+    return { token: issueToken(cg), user: publicUser(cg) };
+  });
+
+  // Server-side logout: this token stops working at once, not 12 hours later.
+  on('POST', '/api/auth/logout', '*', ({ token }) => {
+    const t = Date.now();
+    db.remove('revoked', (r) => r.exp <= t);
+    if (token?.jti) db.insert('revoked', { jti: token.jti, exp: token.exp });
+    return { ok: true };
   });
 
   on('GET', '/api/me', '*', ({ user }) => ({ user: publicUser(user) }));
+
+  // Caregiver/admin sets a new PIN (forgotten or leaked). Every device the patient is
+  // logged in on is signed out, so an old PIN or stolen token can't be used any more.
+  on('POST', '/api/patients/:id/pin', ['caregiver', 'admin'], ({ user, params, body, ip }) => {
+    const p = patientOr404(user, params.id);
+    const pin = String(body.pin ?? '');
+    if (!V.isPin(pin)) fail(400, 'PIN must be exactly 4 digits.', { errors: { pin: 'PIN must be exactly 4 digits.' } });
+    const pinFields = claimPin(pin, ip, p.id);
+    db.update('users', p.id, { ...pinFields, token_v: (p.token_v || 0) + 1 });
+    for (const res of clients.get(p.id) || []) res.end();
+    clients.delete(p.id);
+    return { ok: true };
+  });
 
   // --- patient side ---
   on('GET', '/api/patient/home', ['patient'], ({ user }) => {
@@ -400,7 +452,11 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
     const h = req.headers.authorization || '';
     const tok = h.startsWith('Bearer ') ? h.slice(7) : url.searchParams.get('token');
     const p = verifyToken(tok, SECRET);
-    return p ? db.byId('users', p.uid) : null;
+    if (!p) return null;
+    const u = db.byId('users', p.uid);
+    if (!u || (p.tv || 0) !== (u.token_v || 0)) return null; // PIN reset signs old sessions out
+    if (p.jti && db.find('revoked', (r) => r.jti === p.jti)) return null; // logged out
+    return { user: u, token: p };
   }
   const send = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -427,7 +483,7 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
 
     // Live events stream
     if (url.pathname === '/api/events' && req.method === 'GET') {
-      const user = authUser(req, url);
+      const user = authUser(req, url)?.user;
       if (!user) return send(res, 401, { error: 'Please log in.' });
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(`event: hello\ndata: ${JSON.stringify({ name: user.name })}\n\n`);
@@ -443,15 +499,16 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
       if (!route) return send(res, 404, { error: 'Not found.' });
       const m = url.pathname.match(route.re);
       const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
-      let user = null;
+      let user = null, token = null;
       if (route.roles) {
-        user = authUser(req, url);
+        ({ user, token } = authUser(req, url) || {});
         if (!user) return send(res, 401, { error: 'Please log in again.' });
         if (route.roles !== '*' && !route.roles.includes(user.role)) return send(res, 403, { error: 'Not allowed for your role.' });
       }
       const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
-      const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress || 'local';
-      const out = await route.handler({ req, url, params, body, user, ip });
+      const fwd = trustProxy && req.headers['x-forwarded-for']?.split(',')[0].trim();
+      const ip = fwd || req.socket.remoteAddress || 'local';
+      const out = await route.handler({ req, url, params, body, user, token, ip });
       send(res, 200, out);
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.extra || {}) });

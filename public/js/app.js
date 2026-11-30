@@ -1,5 +1,5 @@
 // App shell: hash router, top bar, session handling.
-import { session, connectLive, disconnectLive } from './api.js';
+import { api, session, connectLive, disconnectLive } from './api.js';
 import { $, esc, applyPrefs, getPref, setPref, toast, sfx } from './ui.js';
 import * as landing from './views/landing.js';
 import * as auth from './views/auth.js';
@@ -20,6 +20,7 @@ const NAV = {
 };
 
 function logout() {
+  api('/auth/logout', { method: 'POST' }).catch(() => {}); // revoke the token on the server too
   session.clear(); disconnectLive(); location.hash = '#/';
   toast('You are logged out. See you soon! 👋');
 }

@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import { createApp } from '../server/app.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-'));
-const { server, tick } = createApp({ dataFile: ':memory:', dataDir, publicDir: path.resolve('public') });
+// trustProxy so each test can act as a different client via X-Forwarded-For.
+const { server, tick } = createApp({ dataFile: ':memory:', dataDir, publicDir: path.resolve('public'), trustProxy: true });
 let base;
 test.before(() => new Promise((r) => server.listen(0, () => { base = `http://localhost:${server.address().port}`; r(); })));
 test.after(() => server.close());
@@ -86,6 +87,49 @@ test('register creates a linked caregiver + patient and rejects duplicate PINs',
   assert.equal(dup.status, 409);
 });
 
+test('"PIN taken" at registration counts as a wrong PIN try (no free PIN guessing)', async () => {
+  const ip = '10.7.7.7';
+  const reg = (n) => call('/auth/register', { method: 'POST', ip, body: { caregiverName: 'Probe Person', email: `probe${n}@x.com`, password: 'longpassword', patientName: 'Probe P', patientAge: 80, pin: '4821' } });
+  for (let i = 0; i < 3; i++) assert.equal((await reg(i)).status, 409);
+  assert.equal((await reg(9)).status, 429, 'locked after 3 "taken" answers');
+  assert.equal((await call('/auth/login', { method: 'POST', ip, body: { pin: '4821' } })).status, 429, 'same lock as the PIN login');
+});
+
+test('email lock is per account: one caregiver\'s typos do not lock others on the same network', async () => {
+  const ip = '10.6.6.6';
+  for (let i = 0; i < 3; i++) await call('/auth/login', { method: 'POST', ip, body: { email: 'doctor@mail.com', password: 'nope' } });
+  assert.equal((await call('/auth/login', { method: 'POST', ip, body: { email: 'doctor@mail.com', password: 'Pass@1234' } })).status, 429);
+  assert.equal((await call('/auth/login', { method: 'POST', ip, body: { email: 'anita@mail.com', password: 'Pass@1234' } })).status, 200);
+  assert.equal((await call('/auth/login', { method: 'POST', ip, body: { pin: '4821' } })).status, 200);
+});
+
+test('logout revokes the token on the server', async () => {
+  const t = await login({ pin: '4821' });
+  assert.equal((await call('/me', { token: t })).status, 200);
+  assert.equal((await call('/auth/logout', { method: 'POST', token: t })).status, 200);
+  assert.equal((await call('/me', { token: t })).status, 401);
+  assert.equal((await call('/me', { token: await login({ pin: '4821' }) })).status, 200, 'a fresh login still works');
+});
+
+test('caregiver changes a PIN: old PIN and old sessions stop working', async () => {
+  const cg = await login({ email: 'test@x.com', password: 'longpassword' });
+  const pid = (await call('/patients', { token: cg })).data.patients[0].id;
+  const oldTok = await login({ pin: '9090' });
+  assert.ok(oldTok);
+  assert.equal((await call(`/patients/${pid}/pin`, { method: 'POST', token: cg, ip: '10.5.5.1', body: { pin: '12a4' } })).status, 400);
+  assert.equal((await call(`/patients/${pid}/pin`, { method: 'POST', token: cg, ip: '10.5.5.1', body: { pin: '1357' } })).status, 409, "can't take another patient's PIN");
+  assert.equal((await call(`/patients/${pid}/pin`, { method: 'POST', token: cg, ip: '10.5.5.1', body: { pin: '2468' } })).status, 200);
+  assert.equal((await call('/me', { token: oldTok })).status, 401, 'old session signed out');
+  assert.equal((await call('/auth/login', { method: 'POST', ip: '10.5.5.2', body: { pin: '9090' } })).status, 401, 'old PIN rejected');
+  const fresh = await login({ pin: '2468' });
+  assert.equal((await call('/patient/home', { token: fresh })).data.user.name, 'Grandpa T');
+  assert.equal((await call('/patient/home', { token: fresh })).data.user.pin_tag, undefined, 'lookup tag never leaves the server');
+  // Only linked caregivers / admins may do this.
+  const anita = await login({ email: 'anita@mail.com', password: 'Pass@1234' });
+  assert.equal((await call(`/patients/${pid}/pin`, { method: 'POST', token: anita, body: { pin: '1111' } })).status, 403);
+  assert.equal((await call(`/patients/${pid}/pin`, { method: 'POST', token: fresh, body: { pin: '1111' } })).status, 403);
+});
+
 test('admin publishes a custom quiz that patients can play', async () => {
   const a = await login({ email: 'admin@cognicare.app', password: 'Admin@123' });
   const g = await call('/admin/games', { method: 'POST', token: a, body: { name: 'Test Quiz', content: 'Q | A | B, C' } });
@@ -96,3 +140,15 @@ test('admin publishes a custom quiz that patients can play', async () => {
 });
 
 test('scheduler tick runs without errors', () => { tick(); tick(); });
+
+test('without trustProxy, a fake X-Forwarded-For cannot dodge the lock', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-'));
+  const app2 = createApp({ dataFile: ':memory:', dataDir: dir, publicDir: path.resolve('public'), trustProxy: false });
+  await new Promise((r) => app2.server.listen(0, r));
+  const url = `http://localhost:${app2.server.address().port}/api/auth/login`;
+  const tryPin = async (pin, i) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `1.2.3.${i}` }, body: JSON.stringify({ pin }) })).status;
+  try {
+    for (let i = 0; i < 3; i++) assert.equal(await tryPin('0000', i), 401);
+    assert.equal(await tryPin('4821', 99), 429, 'new fake IP, still locked');
+  } finally { app2.server.close(); }
+});

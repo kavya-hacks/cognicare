@@ -28,12 +28,22 @@ export function render(page, { parts, hash }) {
   <div id="authBody"></div>`;
 
   const body = $('#authBody');
+  // One keyboard listener for the whole login page. It only drives the keypad while the
+  // patient tab is showing, so typing a password on the staff tab never sends PIN tries,
+  // and switching tabs back and forth never doubles keypresses.
+  let pinPress = null;
+  const onKey = (e) => {
+    if (mode !== 'patient' || !pinPress || e.target.closest?.('input, textarea, select')) return;
+    if (/^\d$/.test(e.key)) pinPress(e.key); else if (e.key === 'Backspace') pinPress('del'); else if (e.key === 'Enter') pinPress('go');
+  };
+  document.addEventListener('keydown', onKey);
   function draw() {
     $$('.tabs button', page).forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
-    if (mode === 'patient') drawPin(body); else drawStaff(body, as);
+    pinPress = mode === 'patient' ? drawPin(body) : (drawStaff(body, as), null);
   }
   $$('.tabs button', page).forEach((b) => b.addEventListener('click', () => { mode = b.dataset.mode; sfx.tap(); draw(); }));
   draw();
+  return () => document.removeEventListener('keydown', onKey); // app.js calls this on navigation
 }
 
 function drawPin(body) {
@@ -52,26 +62,29 @@ function drawPin(body) {
   </div>`;
   const dots = $('#dots'), msg = $('#pinMsg');
   const paint = () => $$('span', dots).forEach((d, i) => d.classList.toggle('on', i < pin.length));
+  let busy = false, timer = null;
   async function submit() {
-    if (pin.length !== 4) return;
+    clearTimeout(timer);
+    if (pin.length !== 4 || busy) return; // one request per PIN, even if ✓ is pressed during auto-submit
+    busy = true;
     try { done(await api('/auth/login', { method: 'POST', body: { pin } })); }
     catch (e) {
       sfx.bad(); dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake');
       msg.textContent = e.message; speak(e.message); pin = ''; paint();
-    }
+    } finally { busy = false; }
   }
   const press = (n) => {
+    if (busy) return;
     sfx.tap();
     if (n === 'del') pin = pin.slice(0, -1);
     else if (n === 'go') return submit();
     else if (pin.length < 4) pin += n;
     msg.textContent = ''; paint();
-    if (pin.length === 4) setTimeout(submit, 220);
+    clearTimeout(timer);
+    if (pin.length === 4) timer = setTimeout(submit, 220);
   };
   $$('.pinpad button', body).forEach((b) => b.addEventListener('click', () => press(b.dataset.n)));
-  const key = (e) => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); else if (e.key === 'Enter') press('go'); };
-  document.addEventListener('keydown', key);
-  window.addEventListener('hashchange', () => document.removeEventListener('keydown', key), { once: true });
+  return press;
 }
 
 function drawStaff(body, as) {

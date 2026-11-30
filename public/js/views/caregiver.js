@@ -123,8 +123,17 @@ export async function render(page, { parts }) {
       <button class="btn btn-primary">Save</button></form>
       <div class="stack"><form class="card tint-sky" id="lf"><h3>🩺 Link a doctor or another caregiver</h3>
         <div class="field"><label>Their email</label><input type="email" name="email" placeholder="doctor@mail.com"></div><button class="btn">Link</button></form>
+        <form class="card tint-sun" id="pf" novalidate><h3>🔢 Change ${esc(p.name.split(' ')[0])}'s PIN</h3>
+          <div class="field"><label for="newpin">New 4-digit PIN</label><input type="text" id="newpin" name="pin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="e.g. 2580"></div>
+          <p class="small muted">Use this if the PIN is forgotten or someone else may know it. ${esc(p.name.split(' ')[0])} is signed out on every device and logs in again with the new PIN.</p>
+          <button class="btn">Change PIN</button></form>
         <div class="card"><h3>👥 Care team</h3>${o.team.map((t) => `<div class="row" style="margin-bottom:8px"><img class="avatar sm" src="${t.avatar}" alt=""><b>${esc(t.name)}</b><span class="pill">${t.kind}</span></div>`).join('')}</div></div></section>`;
     $('#sf').addEventListener('submit', async (e) => { e.preventDefault(); try { await api(`/patients/${pid}`, { method: 'PUT', body: formData(e.target) }); toast('Saved', { type: 'success', icon: '💾' }); } catch (err) { toast(err.message, { type: 'error' }); } });
+    $('#pf').addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = e.target;
+      try { await api(`/patients/${pid}/pin`, { method: 'POST', body: formData(f) }); f.reset(); showErrors(f, {}); toast('PIN changed. Old logins are signed out.', { type: 'success', icon: '🔢' }); }
+      catch (err) { if (err.data.errors) showErrors(f, err.data.errors); else toast(err.message, { type: 'error' }); }
+    });
     $('#lf').addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await api(`/patients/${pid}/link`, { method: 'POST', body: formData(e.target) }); toast(`${esc(r.linked.name)} linked`, { type: 'success' }); draw(); } catch (err) { toast(err.message, { type: 'error' }); } });
   }
 

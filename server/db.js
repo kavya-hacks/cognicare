@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { seed } from './seed.js';
 
-const TABLES = ['users', 'links', 'sessions', 'reminders', 'reminder_log', 'memories', 'alerts', 'moods', 'notes', 'games', 'cheers'];
+const TABLES = ['users', 'links', 'sessions', 'reminders', 'reminder_log', 'memories', 'alerts', 'moods', 'notes', 'games', 'cheers', 'revoked'];
 
 export function createDb(file) {
   let data;
@@ -56,7 +56,7 @@ export function createDb(file) {
       data[t] = data[t].filter((r) => !fn(r));
       save(); return before - data[t].length;
     },
-    reset() { data = seed(); flush(); },
+    reset() { data = seed(); for (const t of TABLES) data[t] ||= []; flush(); },
     flush,
   };
 }

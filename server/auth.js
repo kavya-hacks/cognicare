@@ -27,8 +27,15 @@ export function loadSecret(dataDir) {
 
 const b64 = (s) => Buffer.from(s).toString('base64url');
 
+// Keyed lookup tag for a patient PIN, so login finds the one matching patient
+// instead of running scrypt against every patient. Useless without the server secret.
+export function pinTag(pin, secret) {
+  return crypto.createHmac('sha256', secret).update('pin:' + String(pin)).digest('hex');
+}
+
 export function signToken(payload, secret, ttlHours = 12) {
-  const body = b64(JSON.stringify({ ...payload, exp: Date.now() + ttlHours * 3600e3 }));
+  const jti = crypto.randomBytes(9).toString('base64url');
+  const body = b64(JSON.stringify({ ...payload, jti, exp: Date.now() + ttlHours * 3600e3 }));
   const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
@@ -45,8 +52,14 @@ export function verifyToken(token, secret) {
 }
 
 // Login lock (FR-2): 3 wrong tries -> 60 s lock, tracked per client key.
-export function createLimiter({ max = 3, lockMs = 60_000 } = {}) {
+// Wrong tries older than `windowMs` are forgotten, and stale keys are swept so the map stays small.
+export function createLimiter({ max = 3, lockMs = 60_000, windowMs = 15 * 60_000 } = {}) {
   const m = new Map();
+  const stale = (s, t) => s.until <= t && t - s.last > windowMs;
+  function sweep(t) {
+    if (m.size < 1000) return;
+    for (const [k, s] of m) if (stale(s, t)) m.delete(k);
+  }
   return {
     check(key) {
       const s = m.get(key);
@@ -54,9 +67,12 @@ export function createLimiter({ max = 3, lockMs = 60_000 } = {}) {
       return 0;
     },
     fail(key) {
-      const s = m.get(key) || { n: 0, until: 0 };
-      s.n++;
-      if (s.n >= max) { s.until = Date.now() + lockMs; s.n = 0; }
+      const t = Date.now();
+      sweep(t);
+      let s = m.get(key);
+      if (!s || stale(s, t)) s = { n: 0, until: 0, last: t };
+      s.n++; s.last = t;
+      if (s.n >= max) { s.until = t + lockMs; s.n = 0; }
       m.set(key, s);
     },
     ok(key) { m.delete(key); },
