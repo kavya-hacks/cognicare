@@ -1,0 +1,15 @@
+{
+  "name": "cognicare",
+  "version": "2.0.0",
+  "description": "CogniCare 2.0 — AI-based cognitive gaming and memory assistance platform for elderly dementia patients (UCS503 Group 2)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test",
+    "reset": "node -e \"require('fs').rmSync('data/db.json',{force:true});console.log('Demo data will be re-created on next start')\""
+  },
+  "license": "MIT"
+}
