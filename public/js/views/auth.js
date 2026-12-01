@@ -1,5 +1,5 @@
 import { api, session } from '../api.js';
-import { $, $$, esc, toast, sfx, speak, formData, showErrors } from '../ui.js';
+import { $, $$, esc, toast, sfx, speak, formData, showErrors, genderOptions } from '../ui.js';
 import { homeFor } from '../home.js';
 
 const DEMO = {
@@ -133,6 +133,7 @@ function renderRegister(page) {
       <div class="grid g2" style="gap:0 16px">
         <div class="field"><label>Their name</label><input type="text" name="patientName"></div>
         <div class="field"><label>Age</label><input type="number" name="patientAge" min="40" max="120"></div>
+        <div class="field"><label for="patientGender">Gender</label><select id="patientGender" name="patientGender">${genderOptions('', 'Choose…')}</select></div>
         <div class="field"><label>4-digit PIN they'll use</label><input type="text" name="pin" inputmode="numeric" maxlength="4" placeholder="e.g. 2580"></div>
       </div>
       <div id="msg" class="field-error"></div>

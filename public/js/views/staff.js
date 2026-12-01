@@ -1,6 +1,6 @@
 // Shared pieces for caregiver / doctor / admin dashboards.
 import { api, onLive } from '../api.js';
-import { $, $$, esc, sfx, toast, modal, timeAgo, fmtTime } from '../ui.js';
+import { $, $$, esc, sfx, toast, modal, timeAgo, fmtTime, genderLabel } from '../ui.js';
 import { lineChart, barChart, ring } from '../charts.js';
 import { META } from '../games/index.js';
 
@@ -113,7 +113,8 @@ export function renderReport(page, o, back) {
   <article class="report">
     <div class="row between"><div><h1>🧠 CogniCare progress report</h1><p class="muted">Generated ${new Date().toLocaleString('en-IN')}</p></div><img class="avatar lg" src="${o.patient.avatar}" alt=""></div>
     <table class="tbl" style="margin:10px 0 20px"><tr><th>Patient</th><td>${esc(o.patient.name)}</td><th>Age</th><td>${o.patient.age}</td></tr>
-      <tr><th>Stage</th><td>${esc(o.patient.stage)}</td><th>Care team</th><td>${o.team.map((t) => esc(t.name)).join(', ')}</td></tr></table>
+      <tr><th>Gender</th><td>${genderLabel(o.patient.gender) || (o.patient.gender ? 'Prefer not to say' : '—')}</td><th>Stage</th><td>${esc(o.patient.stage)}</td></tr>
+      <tr><th>Care team</th><td colspan="3">${o.team.map((t) => esc(t.name)).join(', ')}</td></tr></table>
     <h3>Summary</h3><p>${esc(a.summary)}</p>
     <table class="tbl"><tr><th>7-day average</th><td>${a.avg7 ?? '—'}%</td><th>Personal baseline</th><td>${a.baseline}%</td></tr>
       <tr><th>Change</th><td>${a.dropPct > 0 ? '−' : '+'}${Math.abs(a.dropPct)}%</td><th>Decline flag (&gt;20%)</th><td><b>${a.decline ? 'YES' : 'No'}</b></td></tr>

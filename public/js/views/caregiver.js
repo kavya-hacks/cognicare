@@ -1,6 +1,6 @@
 // Caregiver dashboard: live overview, reminders, memory book, cheers, settings, report.
 import { api } from '../api.js';
-import { $, $$, esc, sfx, toast, timeAgo, fmtTime, formData, showErrors, resizeImage, confetti } from '../ui.js';
+import { $, $$, esc, sfx, toast, timeAgo, fmtTime, formData, showErrors, resizeImage, confetti, ageGender, genderOptions } from '../ui.js';
 import * as S from './staff.js';
 
 const TABS = [['overview', '📊 Overview'], ['reminders', '💊 Reminders'], ['memories', '📸 Memory book'], ['cheer', '💌 Send a cheer'], ['settings', '⚙️ Settings'], ['report', '🖨️ Report']];
@@ -20,7 +20,7 @@ export async function render(page, { parts }) {
     page.innerHTML = `
       ${S.patientSwitch(patients, pid, '#/c')}
       <div class="page-head"><div class="row"><img class="avatar lg" src="${p.avatar}" alt=""><div><h1>${esc(p.name)}</h1>
-        <div class="muted">${p.age} yrs · ${esc(p.stage)} stage · patient PIN login</div></div></div>
+        <div class="muted">${ageGender(p)} · ${esc(p.stage)} stage · patient PIN login</div></div></div>
         <div class="row"><a class="btn btn-coral" href="${base}/cheer">💌 Send a cheer</a></div></div>
       <nav class="dash-tabs">${TABS.map(([k, l]) => `<a href="${base}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>
       <div id="tab"></div>`;
@@ -120,6 +120,7 @@ export async function render(page, { parts }) {
       <div class="field"><label>Usual level (baseline score, %)</label><input type="number" name="baseline_score" min="10" max="100" value="${p.baseline_score}">
         <p class="small muted">Decline alert fires when the 7-day average falls more than 20% below this.</p></div>
       <div class="field"><label>Stage</label><select name="stage">${['mild', 'moderate', 'severe'].map((s) => `<option ${s === p.stage ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div class="field"><label for="sgender">Gender</label><select id="sgender" name="gender">${genderOptions(p.gender, p.gender ? '' : 'Not set yet')}</select></div>
       <button class="btn btn-primary">Save</button></form>
       <div class="stack"><form class="card tint-sky" id="lf"><h3>🩺 Link a doctor or another caregiver</h3>
         <div class="field"><label>Their email</label><input type="email" name="email" placeholder="doctor@mail.com"></div><button class="btn">Link</button></form>
@@ -128,7 +129,7 @@ export async function render(page, { parts }) {
           <p class="small muted">Use this if the PIN is forgotten or someone else may know it. ${esc(p.name.split(' ')[0])} is signed out on every device and logs in again with the new PIN.</p>
           <button class="btn">Change PIN</button></form>
         <div class="card"><h3>👥 Care team</h3>${o.team.map((t) => `<div class="row" style="margin-bottom:8px"><img class="avatar sm" src="${t.avatar}" alt=""><b>${esc(t.name)}</b><span class="pill">${t.kind}</span></div>`).join('')}</div></div></section>`;
-    $('#sf').addEventListener('submit', async (e) => { e.preventDefault(); try { await api(`/patients/${pid}`, { method: 'PUT', body: formData(e.target) }); toast('Saved', { type: 'success', icon: '💾' }); } catch (err) { toast(err.message, { type: 'error' }); } });
+    $('#sf').addEventListener('submit', async (e) => { e.preventDefault(); try { await api(`/patients/${pid}`, { method: 'PUT', body: formData(e.target) }); toast('Saved', { type: 'success', icon: '💾' }); draw(); } catch (err) { toast(err.message, { type: 'error' }); } });
     $('#pf').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.target;
       try { await api(`/patients/${pid}/pin`, { method: 'POST', body: formData(f) }); f.reset(); showErrors(f, {}); toast('PIN changed. Old logins are signed out.', { type: 'success', icon: '🔢' }); }

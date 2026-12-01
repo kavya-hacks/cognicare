@@ -11,7 +11,8 @@ export function avatarSvg(name, opts = {}) {
   const skin = SKIN[h % SKIN.length];
   const hair = opts.grey ? '#d9d9d9' : HAIR[(h >> 3) % HAIR.length];
   const bg = BG[(h >> 5) % BG.length];
-  const style = opts.style ?? (h >> 7) % 3; // 0 short, 1 long, 2 bun
+  // Hairstyle: 0 short, 1 long, 2 bun. Gender (if given) picks short vs long/bun; otherwise the name decides.
+  const style = opts.style ?? (opts.gender === 'male' ? 0 : opts.gender === 'female' ? 1 + ((h >> 7) % 2) : (h >> 7) % 3);
   const shirt = ['#ef476f', '#06d6a0', '#118ab2', '#ffd166', '#8338ec', '#fb5607'][(h >> 9) % 6];
   const glasses = opts.glasses ?? ((h >> 11) % 3 === 0);
   const hairBack = style === 1 ? `<path d="M52 92 Q50 40 100 38 Q150 40 148 92 L150 150 Q100 160 50 150Z" fill="${hair}"/>` : '';

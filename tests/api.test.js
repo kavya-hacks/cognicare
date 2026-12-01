@@ -78,7 +78,7 @@ test('SOS raises an alert the caregiver can acknowledge', async () => {
 });
 
 test('register creates a linked caregiver + patient and rejects duplicate PINs', async () => {
-  const body = { caregiverName: 'Test Person', email: 'test@x.com', password: 'longpassword', patientName: 'Grandpa T', patientAge: 80, pin: '9090' };
+  const body = { caregiverName: 'Test Person', email: 'test@x.com', password: 'longpassword', patientName: 'Grandpa T', patientAge: 80, patientGender: 'male', pin: '9090' };
   const r = await call('/auth/register', { method: 'POST', body });
   assert.equal(r.status, 200);
   const list = (await call('/patients', { token: r.data.token })).data.patients;
@@ -87,9 +87,31 @@ test('register creates a linked caregiver + patient and rejects duplicate PINs',
   assert.equal(dup.status, 409);
 });
 
+test('gender: required at sign-up, stored, and editable by the caregiver', async () => {
+  const base = { caregiverName: 'Gen Tester', email: 'gen@x.com', password: 'longpassword', patientName: 'Nani G', patientAge: 77, pin: '3141' };
+  const missing = await call('/auth/register', { method: 'POST', body: base });
+  assert.equal(missing.status, 400);
+  assert.ok(missing.data.errors.patientGender);
+  assert.equal((await call('/auth/register', { method: 'POST', body: { ...base, patientGender: 'robot' } })).status, 400);
+  const r = await call('/auth/register', { method: 'POST', body: { ...base, patientGender: 'female' } });
+  assert.equal(r.status, 200);
+  const cg = r.data.token;
+  const p = (await call('/patients', { token: cg })).data.patients[0];
+  const before = (await call(`/patients/${p.id}/overview`, { token: cg })).data.patient;
+  assert.equal(before.gender, 'female');
+  const upd = await call(`/patients/${p.id}`, { method: 'PUT', token: cg, body: { gender: 'unspecified' } });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.data.patient.gender, 'unspecified');
+  assert.notEqual(upd.data.patient.avatar, before.avatar, 'cartoon redrawn to match');
+  assert.equal((await call(`/patients/${p.id}`, { method: 'PUT', token: cg, body: { gender: 'x' } })).status, 400);
+  // Saving other settings without changing gender leaves it alone.
+  const same = await call(`/patients/${p.id}`, { method: 'PUT', token: cg, body: { stage: 'moderate', gender: 'unspecified' } });
+  assert.equal(same.data.patient.avatar, upd.data.patient.avatar);
+});
+
 test('"PIN taken" at registration counts as a wrong PIN try (no free PIN guessing)', async () => {
   const ip = '10.7.7.7';
-  const reg = (n) => call('/auth/register', { method: 'POST', ip, body: { caregiverName: 'Probe Person', email: `probe${n}@x.com`, password: 'longpassword', patientName: 'Probe P', patientAge: 80, pin: '4821' } });
+  const reg = (n) => call('/auth/register', { method: 'POST', ip, body: { caregiverName: 'Probe Person', email: `probe${n}@x.com`, password: 'longpassword', patientName: 'Probe P', patientAge: 80, patientGender: 'unspecified', pin: '4821' } });
   for (let i = 0; i < 3; i++) assert.equal((await reg(i)).status, 409);
   assert.equal((await reg(9)).status, 429, 'locked after 3 "taken" answers');
   assert.equal((await call('/auth/login', { method: 'POST', ip, body: { pin: '4821' } })).status, 429, 'same lock as the PIN login');
@@ -140,6 +162,22 @@ test('admin publishes a custom quiz that patients can play', async () => {
 });
 
 test('scheduler tick runs without errors', () => { tick(); tick(); });
+
+test('static files revalidate: no-cache + ETag, 304 when unchanged', async () => {
+  for (const p of ['/js/app.js', '/css/app.css', '/', '/some/spa/route']) {
+    const first = await fetch(base + p);
+    await first.arrayBuffer();
+    assert.equal(first.status, 200, p);
+    assert.equal(first.headers.get('cache-control'), 'no-cache', p);
+    const tag = first.headers.get('etag');
+    assert.match(tag, /^"[\w-]+"$/, p);
+    const again = await fetch(base + p, { headers: { 'If-None-Match': tag } });
+    assert.equal(again.status, 304, p);
+    const stale = await fetch(base + p, { headers: { 'If-None-Match': '"old-version"' } });
+    assert.equal(stale.status, 200, `${p} re-downloads when the file changed`);
+    await stale.arrayBuffer();
+  }
+});
 
 // Boots a second, separate server; returns a PIN-login helper and a close function.
 async function bootApp(opts) {

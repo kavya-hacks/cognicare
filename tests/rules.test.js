@@ -89,7 +89,7 @@ test('Validation helpers', () => {
   assert.ok(V.isEmail('a@b.co')); assert.ok(!V.isEmail('a@b'));
   assert.ok(V.isAge(72)); assert.ok(!V.isAge(30));
   assert.ok(V.isTime('08:30')); assert.ok(!V.isTime('25:00'));
-  assert.deepEqual(Object.keys(V.validateRegister({})).sort(), ['caregiverName', 'email', 'password', 'patientAge', 'patientName', 'pin']);
+  assert.deepEqual(Object.keys(V.validateRegister({})).sort(), ['caregiverName', 'email', 'password', 'patientAge', 'patientGender', 'patientName', 'pin']);
   assert.ok(V.validatePhoto({ person_name: 'Riya', relationship: 'x', image: 'data:text/html;base64,AAAA' }).image);
   const q = V.parseCustomQuiz('Q1 | A | B, C\nQ2 | D | E');
   assert.equal(q.questions.length, 2);

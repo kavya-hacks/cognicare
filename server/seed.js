@@ -31,8 +31,8 @@ function makeSessions(patientId, { base, recent, days = 14, rand }) {
 export function seed() {
   const rand = rng(42);
   const users = [
-    { id: 'p-ram', role: 'patient', name: 'Ram Gupta', age: 72, stage: 'mild', pin_hash: hashSecret('4821'), baseline_score: 70, levels: { memory: 2, words: 2, pictures: 3, sequence: 2, orientation: 3, faces: 2 }, voice_on: true, avatar: avatarSvg('Ram Gupta', { grey: true, glasses: true, style: 0 }) },
-    { id: 'p-kamla', role: 'patient', name: 'Kamla Devi', age: 68, stage: 'mild', pin_hash: hashSecret('1357'), baseline_score: 72, levels: { memory: 3, words: 2, pictures: 3, sequence: 3, orientation: 4, faces: 3 }, voice_on: true, avatar: avatarSvg('Kamla Devi', { grey: true, style: 2 }) },
+    { id: 'p-ram', role: 'patient', name: 'Ram Gupta', age: 72, gender: 'male', stage: 'mild', pin_hash: hashSecret('4821'), baseline_score: 70, levels: { memory: 2, words: 2, pictures: 3, sequence: 2, orientation: 3, faces: 2 }, voice_on: true, avatar: avatarSvg('Ram Gupta', { grey: true, glasses: true, style: 0 }) },
+    { id: 'p-kamla', role: 'patient', name: 'Kamla Devi', age: 68, gender: 'female', stage: 'mild', pin_hash: hashSecret('1357'), baseline_score: 72, levels: { memory: 3, words: 2, pictures: 3, sequence: 3, orientation: 4, faces: 3 }, voice_on: true, avatar: avatarSvg('Kamla Devi', { grey: true, style: 2 }) },
     { id: 'c-anita', role: 'caregiver', name: 'Anita Gupta', email: 'anita@mail.com', pass_hash: hashSecret('Pass@1234'), phone: '+91 98123 45678', avatar: avatarSvg('Anita Gupta', { style: 1 }) },
     { id: 'c-vikram', role: 'caregiver', name: 'Vikram Rao', email: 'vikram@mail.com', pass_hash: hashSecret('Pass@1234'), phone: '+91 98765 11111', avatar: avatarSvg('Vikram Rao', { style: 0 }) },
     { id: 'd-mehta', role: 'doctor', name: 'Dr. Mehta', email: 'doctor@mail.com', pass_hash: hashSecret('Pass@1234'), avatar: avatarSvg('Dr. Mehta', { glasses: true, style: 0 }) },

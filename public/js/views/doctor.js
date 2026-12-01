@@ -1,6 +1,6 @@
 // Doctor view: patient list with risk flags, detailed trends, clinical notes, printable report.
 import { api } from '../api.js';
-import { $, esc, sfx, toast, timeAgo } from '../ui.js';
+import { $, esc, sfx, toast, timeAgo, ageGender } from '../ui.js';
 import { ring } from '../charts.js';
 import * as S from './staff.js';
 
@@ -26,7 +26,7 @@ async function list(page) {
       return `<a class="card ${a.decline ? 'tint-coral' : ''}" href="#/d/${p.id}" style="text-decoration:none">
         <div class="row" style="gap:18px">${ring(a.avg7 ?? 0, { size: 100, stroke: 11, color: a.decline ? 'var(--coral)' : 'var(--leaf)', label: a.avg7 ?? '—', sub: '7-DAY' })}
         <div style="flex:1"><div class="row"><img class="avatar sm" src="${p.avatar}" alt=""><h3 style="margin:0">${esc(p.name)}</h3></div>
-          <p class="small muted" style="margin:6px 0">${p.age} yrs · ${p.stage} · baseline ${a.baseline}% · ${p.progress.games_played} games</p>
+          <p class="small muted" style="margin:6px 0">${ageGender(p)} · ${p.stage} · baseline ${a.baseline}% · ${p.progress.games_played} games</p>
           ${a.decline ? `<span class="pill bad">📉 ${a.dropPct}% below baseline</span>` : `<span class="pill ok">💚 ${a.dropPct > 0 ? '−' + a.dropPct : '+' + Math.abs(a.dropPct)}% vs baseline</span>`}
           ${p.openAlerts ? ` <span class="pill warn">🔔 ${p.openAlerts} open</span>` : ''}</div></div></a>`;
     }).join('')}</section>`;
@@ -35,7 +35,7 @@ async function list(page) {
 function detail(page, o) {
   const p = o.patient;
   page.innerHTML = `<div class="row no-print" style="margin-bottom:14px"><a class="btn btn-sm" href="#/d">← All patients</a></div>
-    <div class="page-head"><div class="row"><img class="avatar lg" src="${p.avatar}" alt=""><div><h1>${esc(p.name)}</h1><div class="muted">${p.age} yrs · ${esc(p.stage)} · care team: ${o.team.map((x) => esc(x.name)).join(', ')}</div></div></div>
+    <div class="page-head"><div class="row"><img class="avatar lg" src="${p.avatar}" alt=""><div><h1>${esc(p.name)}</h1><div class="muted">${ageGender(p)} · ${esc(p.stage)} · care team: ${o.team.map((x) => esc(x.name)).join(', ')}</div></div></div>
       <div class="row"><a class="btn btn-primary" href="#/d/${p.id}/report">🖨️ Printable report</a></div></div>
     ${S.declineBanner(o)}${S.kpis(o)}
     <section class="grid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)">${S.trendCard(o)}

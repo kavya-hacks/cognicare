@@ -6,6 +6,9 @@ export const isName = (v) => typeof v === 'string' && v.trim().length >= 2 && v.
 export const isAge = (v) => Number.isInteger(Number(v)) && Number(v) >= 40 && Number(v) <= 120;
 export const isTime = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 export const isPhone = (v) => !v || (typeof v === 'string' && /^\+?[0-9\s-]{7,15}$/.test(v.trim()));
+// 'unspecified' = "Prefer not to say". All wording in the app stays neutral (they/their) either way.
+export const GENDERS = ['female', 'male', 'other', 'unspecified'];
+export const isGender = (v) => GENDERS.includes(v);
 
 export const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // after client-side resize
 
@@ -16,6 +19,7 @@ export function validateRegister(b) {
   if (!isPassword(b.password)) e.password = 'Password must be at least 8 characters.';
   if (!isName(b.patientName)) e.patientName = "Please enter the patient's name.";
   if (!isAge(b.patientAge)) e.patientAge = 'Age must be between 40 and 120.';
+  if (!isGender(b.patientGender)) e.patientGender = 'Please choose an option (or "Prefer not to say").';
   if (!isPin(b.pin)) e.pin = 'PIN must be exactly 4 digits.';
   if (!isPhone(b.phone)) e.phone = 'Please enter a valid phone number.';
   return e;

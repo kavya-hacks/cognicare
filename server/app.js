@@ -3,6 +3,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { createDb } from './db.js';
 import { hashSecret, checkSecret, signToken, verifyToken, loadSecret, createLimiter, pinTag, pinKeyId } from './auth.js';
 import { avatarSvg } from './avatar.js';
@@ -207,7 +208,7 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
     const pinFields = claimPin(body.pin, ip);
     const cg = db.insert('users', { role: 'caregiver', name: body.caregiverName.trim(), email: body.email.trim(), pass_hash: hashSecret(body.password), phone: body.phone || '', avatar: avatarSvg(body.caregiverName) });
     const levels = Object.fromEntries(GAME_TYPES.map((g) => [g, 1]));
-    const pt = db.insert('users', { role: 'patient', name: body.patientName.trim(), age: Number(body.patientAge), stage: 'mild', ...pinFields, baseline_score: 70, levels, voice_on: true, avatar: avatarSvg(body.patientName, { grey: true }) });
+    const pt = db.insert('users', { role: 'patient', name: body.patientName.trim(), age: Number(body.patientAge), gender: body.patientGender, stage: 'mild', ...pinFields, baseline_score: 70, levels, voice_on: true, avatar: avatarSvg(body.patientName, { grey: true, gender: body.patientGender }) });
     db.insert('links', { patient_id: pt.id, user_id: cg.id, kind: 'caregiver' });
     return { token: issueToken(cg), user: publicUser(cg) };
   });
@@ -353,6 +354,13 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
     if (body.stage && ['mild', 'moderate', 'severe'].includes(body.stage)) patch.stage = body.stage;
     if (body.voice_on != null) patch.voice_on = !!body.voice_on;
     if (body.name && V.isName(body.name)) patch.name = body.name.trim();
+    if (body.gender != null) {
+      if (!V.isGender(body.gender)) fail(400, 'Please choose a valid option.', { errors: { gender: 'Please choose a valid option.' } });
+      if (body.gender !== p.gender) {
+        patch.gender = body.gender;
+        patch.avatar = avatarSvg(patch.name || p.name, { grey: true, gender: body.gender }); // redraw the cartoon to match
+      }
+    }
     return { patient: publicUser(db.update('users', p.id, patch)) };
   });
 
@@ -482,16 +490,37 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
     res.end(JSON.stringify(obj));
   };
 
+  // Static files: "no-cache" + a content-hash ETag. Browsers keep their copy but ask the
+  // server each time ("still the same?"), and get a tiny 304 reply if nothing changed. After a
+  // deploy they fetch the new files at once, so a page never mixes old and new scripts.
+  const etags = new Map(); // file -> { key, tag }, rebuilt when size/mtime change (and on every deploy)
+  function etagFor(file, st) {
+    const key = `${st.size}:${st.mtimeMs}`;
+    const hit = etags.get(file);
+    if (hit && hit.key === key) return hit.tag;
+    const tag = '"' + crypto.createHash('sha1').update(fs.readFileSync(file)).digest('base64url').slice(0, 20) + '"';
+    etags.set(file, { key, tag });
+    return tag;
+  }
   function serveStatic(req, res, url) {
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
     const file = path.normalize(path.join(publicDir, p));
     if (!file.startsWith(publicDir)) { res.writeHead(403); return res.end(); }
     fs.stat(file, (err, st) => {
-      const target = !err && st.isFile() ? file : path.join(publicDir, 'index.html'); // SPA fallback
-      const ext = path.extname(target);
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300' });
-      fs.createReadStream(target).pipe(res);
+      let target = file;
+      try {
+        if (err || !st.isFile()) { target = path.join(publicDir, 'index.html'); st = fs.statSync(target); } // SPA fallback
+        const tag = etagFor(target, st);
+        const headers = { 'Content-Type': MIME[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: tag };
+        const inm = String(req.headers['if-none-match'] || '').split(',').map((s) => s.trim().replace(/^W\//, ''));
+        if (inm.includes(tag)) { res.writeHead(304, headers); return res.end(); }
+        res.writeHead(200, headers);
+        if (req.method === 'HEAD') return res.end();
+        fs.createReadStream(target).pipe(res);
+      } catch {
+        res.writeHead(404); res.end();
+      }
     });
   }
 

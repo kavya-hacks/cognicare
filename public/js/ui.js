@@ -3,6 +3,14 @@
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export const GENDERS = [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['unspecified', 'Prefer not to say']];
+export const genderLabel = (g) => (g && g !== 'unspecified' ? Object.fromEntries(GENDERS)[g] || '' : '');
+// "72 yrs · Male", or just "72 yrs" when gender is not set / not shared.
+export const ageGender = (p) => [`${p.age} yrs`, genderLabel(p.gender)].filter(Boolean).join(' · ');
+export const genderOptions = (current, placeholder) =>
+  (placeholder ? `<option value="" ${current ? '' : 'selected'} disabled>${placeholder}</option>` : '') +
+  GENDERS.map(([v, l]) => `<option value="${v}" ${v === current ? 'selected' : ''}>${l}</option>`).join('');
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -164,13 +172,15 @@ export function resizeImage(file, max = 480) {
 }
 
 export function formData(form) { return Object.fromEntries(new FormData(form).entries()); }
+// Removes only the messages it added itself (data-auto), so a form's own message box
+// (e.g. the sign-up #msg, which shares the .field-error style) survives.
 export function showErrors(form, errors = {}) {
-  $$('.field-error', form).forEach((e) => e.remove());
+  $$('.field-error[data-auto]', form).forEach((e) => e.remove());
   $$('.invalid', form).forEach((e) => e.classList.remove('invalid'));
-  for (const [k, msg] of Object.entries(errors)) {
+  for (const [k, msg] of Object.entries(errors || {})) {
     const input = form.elements[k];
     if (!input) continue;
     input.classList.add('invalid');
-    input.insertAdjacentHTML('afterend', `<div class="field-error">${esc(msg)}</div>`);
+    input.insertAdjacentHTML('afterend', `<div class="field-error" data-auto>${esc(msg)}</div>`);
   }
 }
