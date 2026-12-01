@@ -1,4 +1,4 @@
-# 🧠 CogniCare 2.0 — website
+# 🧠 CogniCare 2.0 - website
 
 **AI-Based Cognitive Gaming and Memory Assistance Platform for Elderly Dementia Patients**
 UCS503 Software Engineering — Group 2 · Kavya Singal (1024030470) · Ipshita Singla (1024030473) · Sneha (1024030476) · Khushi Gupta (1024030484)
