@@ -33,7 +33,8 @@ const handlers = new Map();
 export function onLive(event, fn) {
   if (!handlers.has(event)) handlers.set(event, new Set());
   handlers.get(event).add(fn);
-  return () => handlers.get(event).delete(fn);
+  // Safe after disconnectLive() (logout) has cleared every handler: unsubscribing is then a no-op.
+  return () => handlers.get(event)?.delete(fn);
 }
 export function connectLive() {
   const s = session.get();

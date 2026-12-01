@@ -107,7 +107,10 @@ Any Node host works, because the whole website starts with one `npm start` comma
 - **Railway / Fly.io / Glitch:** same idea, start command `npm start`; the port comes from `PORT` automatically.
 - Environment variables:
   - `COGNICARE_SECRET`: **set this on any host.** It is a long random string that signs logins and PIN lookups. Make one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Without it, the key is kept in `data/.secret`. If the key changes, everyone is logged out once; patients' PINs keep working.
-  - `TRUST_PROXY`: the number of proxies in front of the app. **Set it to `1` on Render, Railway and Fly.io**, so the 3-wrong-tries lock applies to each visitor instead of to the host's proxy, which would lock out everyone at once. Leave it unset when people connect to the app directly (e.g. `npm start` on your own computer).
+  - `TRUST_PROXY`: tells the server where the visitor's real address is, so the 3-wrong-tries lock applies to each visitor (not to the host's proxy, and not to a new address on every request).
+    - **Railway: `x-real-ip`** (Railway's edge sets this header to the visitor's address on every request).
+    - Render / Fly.io: `1` (the number of proxies in front of the app).
+    - Leave it unset when people connect to the app directly (e.g. `npm start` on your own computer).
   - `PORT`, `DATA_DIR`: optional.
 - Run **one** copy of the server only. The data file, login lock and live updates all live in that one process.
 

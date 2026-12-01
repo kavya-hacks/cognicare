@@ -206,6 +206,28 @@ test('behind one proxy, the lock uses the address the proxy added, not ones the 
   } finally { await close(); }
 });
 
+test('TRUST_PROXY=x-real-ip (Railway): the lock follows X-Real-IP, set by the platform edge', async () => {
+  const { app, close } = await bootApp({ trustProxy: 'x-real-ip' });
+  const url = `http://localhost:${app.server.address().port}/api/auth/login`;
+  const tryPin = async (pin, realIp, xff) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': realIp, 'X-Forwarded-For': xff }, body: JSON.stringify({ pin }) })).status;
+  try {
+    // X-Forwarded-For changes on every request (as seen on Railway); X-Real-IP stays the visitor's.
+    for (let i = 0; i < 3; i++) assert.equal(await tryPin('0000', '203.0.113.9', `10.0.0.${i}`), 401);
+    assert.equal(await tryPin('4821', '203.0.113.9', '10.0.0.99'), 429, 'locked even though XFF changed');
+    assert.equal(await tryPin('4821', '198.51.100.7', '10.0.0.1'), 200, 'other visitors are not locked out');
+  } finally { await close(); }
+});
+
+test('TRUST_PROXY values are parsed safely', async () => {
+  const { parseTrustProxy } = await import('../server/app.js');
+  assert.deepEqual(parseTrustProxy(undefined), { hops: 0 });
+  assert.deepEqual(parseTrustProxy('1'), { hops: 1 });
+  assert.deepEqual(parseTrustProxy(true), { hops: 1 });
+  assert.deepEqual(parseTrustProxy('X-Real-IP'), { header: 'x-real-ip' });
+  assert.deepEqual(parseTrustProxy('false'), { hops: 0 });
+  assert.deepEqual(parseTrustProxy('bad header!'), { hops: 0 });
+});
+
 test('PIN logins keep working after the secret key changes', async () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-'));
   const dataFile = path.join(work, 'db.json');

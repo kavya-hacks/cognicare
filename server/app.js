@@ -16,12 +16,21 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const fail = (status, msg, extra) => { throw new HttpError(status, msg, extra); };
 
-// trustProxy = how many proxies sit in front of the app (TRUST_PROXY=1 on Render/Railway/Fly).
-// Each proxy appends the address it saw to X-Forwarded-For, so the real client is the entry
-// that many places from the RIGHT. Entries further left come from the client and can be faked.
-// 0 (default) ignores the header, so a fake one can't dodge the login lock.
-export function createApp({ dataFile, dataDir, publicDir, now = () => new Date(), trustProxy = Number(process.env.TRUST_PROXY) || 0 }) {
-  const proxyHops = trustProxy === true ? 1 : Math.max(0, Math.floor(Number(trustProxy) || 0));
+// trustProxy tells the server where the visitor's real address is when it runs behind a proxy:
+//  - a header name (TRUST_PROXY=x-real-ip on Railway): the platform's edge overwrites that header
+//    with the visitor's address on every request, so it can be used as is;
+//  - a number of proxies (TRUST_PROXY=1 on Render/Fly): each proxy appends the address it saw to
+//    X-Forwarded-For, so the visitor is the entry that many places from the RIGHT;
+//  - unset / 0 (default): forwarding headers are ignored, so a fake one can't dodge the login lock.
+export function parseTrustProxy(v) {
+  if (v === true) return { hops: 1 };
+  const s = String(v ?? '').trim().toLowerCase();
+  if (/^\d+$/.test(s)) return { hops: Number(s) };
+  if (/^[a-z0-9-]+$/.test(s) && s !== 'false') return { header: s };
+  return { hops: 0 };
+}
+export function createApp({ dataFile, dataDir, publicDir, now = () => new Date(), trustProxy = process.env.TRUST_PROXY }) {
+  const { hops: proxyHops = 0, header: ipHeader } = parseTrustProxy(trustProxy);
   const db = createDb(dataFile);
   const SECRET = loadSecret(dataDir);
   const limiter = createLimiter();
@@ -480,6 +489,7 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
   }
   function clientIp(req) {
     const direct = req.socket.remoteAddress || 'local';
+    if (ipHeader) return String(req.headers[ipHeader] || '').split(',')[0].trim() || direct;
     if (!proxyHops) return direct;
     const chain = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
     // Fewer entries than proxies means the request didn't come through all of them: use the socket.
