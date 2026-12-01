@@ -118,7 +118,7 @@ function drawStaff(body, as) {
 
 function renderRegister(page) {
   page.innerHTML = `
-  <div class="auth-wrap" style="grid-template-columns:1.3fr 1fr">
+  <div class="auth-wrap reg">
     <form class="card" id="reg" novalidate>
       <h2>Create a family account 🌱</h2>
       <p class="muted">You (the caregiver) and your loved one, set up together.</p>
