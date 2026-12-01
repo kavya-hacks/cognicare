@@ -141,14 +141,44 @@ test('admin publishes a custom quiz that patients can play', async () => {
 
 test('scheduler tick runs without errors', () => { tick(); tick(); });
 
+// Boots a second, separate server; returns a PIN-login helper and a close function.
+async function bootApp(opts) {
+  const app = createApp({ dataFile: ':memory:', dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-')), publicDir: path.resolve('public'), ...opts });
+  await new Promise((r) => app.server.listen(0, r));
+  const url = `http://localhost:${app.server.address().port}/api/auth/login`;
+  const tryPin = async (pin, xff) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(xff ? { 'X-Forwarded-For': xff } : {}) }, body: JSON.stringify({ pin }) })).status;
+  return { app, tryPin, close: () => new Promise((r) => app.server.close(r)) };
+}
+
 test('without trustProxy, a fake X-Forwarded-For cannot dodge the lock', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-'));
-  const app2 = createApp({ dataFile: ':memory:', dataDir: dir, publicDir: path.resolve('public'), trustProxy: false });
-  await new Promise((r) => app2.server.listen(0, r));
-  const url = `http://localhost:${app2.server.address().port}/api/auth/login`;
-  const tryPin = async (pin, i) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `1.2.3.${i}` }, body: JSON.stringify({ pin }) })).status;
+  const { tryPin, close } = await bootApp({ trustProxy: 0 });
   try {
-    for (let i = 0; i < 3; i++) assert.equal(await tryPin('0000', i), 401);
-    assert.equal(await tryPin('4821', 99), 429, 'new fake IP, still locked');
-  } finally { app2.server.close(); }
+    for (let i = 0; i < 3; i++) assert.equal(await tryPin('0000', `1.2.3.${i}`), 401);
+    assert.equal(await tryPin('4821', '1.2.3.99'), 429, 'new fake IP, still locked');
+  } finally { await close(); }
+});
+
+test('behind one proxy, the lock uses the address the proxy added, not ones the client faked', async () => {
+  const { tryPin, close } = await bootApp({ trustProxy: 1 });
+  try {
+    // Client fakes a new first entry each time; the proxy appends the real address last.
+    for (let i = 0; i < 3; i++) assert.equal(await tryPin('0000', `6.6.6.${i}, 203.0.113.5`), 401);
+    assert.equal(await tryPin('4821', '6.6.6.99, 203.0.113.5'), 429, 'faked first entry does not help');
+    assert.equal(await tryPin('4821', '203.0.113.6'), 200, 'other visitors are not locked out');
+  } finally { await close(); }
+});
+
+test('PIN logins keep working after the secret key changes', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-'));
+  const dataFile = path.join(work, 'db.json');
+  const dirWithKey = (k) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-key-')); fs.writeFileSync(path.join(d, '.secret'), k); return d; };
+  const one = await bootApp({ dataFile, dataDir: dirWithKey('first-key'), trustProxy: 1 });
+  assert.equal(await one.tryPin('4821', '198.51.100.1'), 200); // tags Ram's PIN with the first key
+  one.app.db.flush(); await one.close();
+  const two = await bootApp({ dataFile, dataDir: dirWithKey('second-key'), trustProxy: 1 });
+  try {
+    assert.equal(await two.tryPin('4821', '198.51.100.2'), 200, 'found again and re-tagged with the new key');
+    assert.equal(await two.tryPin('4821', '198.51.100.3'), 200, 'fast path works with the new tag');
+    assert.equal(await two.tryPin('0000', '198.51.100.4'), 401);
+  } finally { await two.close(); }
 });

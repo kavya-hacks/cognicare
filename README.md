@@ -105,7 +105,11 @@ Browser (vanilla JS SPA, ES modules)  ──REST (JSON)──▶  Node.js http s
 Any Node host works, because the whole website starts with one `npm start` command and has no build step:
 - **Render.com:** New → Web Service → connect your GitHub repo → Build command *(leave empty)*, Start command `npm start`. Add a disk mounted at `/opt/render/project/src/data` if you want data to survive redeploys.
 - **Railway / Fly.io / Glitch:** same idea, start command `npm start`; the port comes from `PORT` automatically.
-- Optional environment variables: `PORT`, `DATA_DIR`, `COGNICARE_SECRET` (token signing key).
+- Environment variables:
+  - `COGNICARE_SECRET`: **set this on any host.** It is a long random string that signs logins and PIN lookups. Make one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Without it, the key is kept in `data/.secret`. If the key changes, everyone is logged out once; patients' PINs keep working.
+  - `TRUST_PROXY`: the number of proxies in front of the app. **Set it to `1` on Render, Railway and Fly.io**, so the 3-wrong-tries lock applies to each visitor instead of to the host's proxy, which would lock out everyone at once. Leave it unset when people connect to the app directly (e.g. `npm start` on your own computer).
+  - `PORT`, `DATA_DIR`: optional.
+- Run **one** copy of the server only. The data file, login lock and live updates all live in that one process.
 
 > Voice, sound and geolocation need a secure page: use `localhost` or `https://` (all the hosts above give you https).
 

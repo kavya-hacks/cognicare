@@ -32,6 +32,10 @@ const b64 = (s) => Buffer.from(s).toString('base64url');
 export function pinTag(pin, secret) {
   return crypto.createHmac('sha256', secret).update('pin:' + String(pin)).digest('hex');
 }
+// Short id of the key that made a tag, so tags from an old secret can be spotted and rebuilt.
+export function pinKeyId(secret) {
+  return crypto.createHmac('sha256', secret).update('pin-key-id').digest('hex').slice(0, 12);
+}
 
 export function signToken(payload, secret, ttlHours = 12) {
   const jti = crypto.randomBytes(9).toString('base64url');

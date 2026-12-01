@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDb } from './db.js';
-import { hashSecret, checkSecret, signToken, verifyToken, loadSecret, createLimiter, pinTag } from './auth.js';
+import { hashSecret, checkSecret, signToken, verifyToken, loadSecret, createLimiter, pinTag, pinKeyId } from './auth.js';
 import { avatarSvg } from './avatar.js';
 import { GAME_TYPES } from './seed.js';
 import * as R from './logic/rules.js';
@@ -15,12 +15,24 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const fail = (status, msg, extra) => { throw new HttpError(status, msg, extra); };
 
-// trustProxy: only read X-Forwarded-For when a reverse proxy you control sets it (TRUST_PROXY=1).
-// Otherwise any client could send a fresh fake IP on every try and never hit the login lock.
-export function createApp({ dataFile, dataDir, publicDir, now = () => new Date(), trustProxy = process.env.TRUST_PROXY === '1' }) {
+// trustProxy = how many proxies sit in front of the app (TRUST_PROXY=1 on Render/Railway/Fly).
+// Each proxy appends the address it saw to X-Forwarded-For, so the real client is the entry
+// that many places from the RIGHT. Entries further left come from the client and can be faked.
+// 0 (default) ignores the header, so a fake one can't dodge the login lock.
+export function createApp({ dataFile, dataDir, publicDir, now = () => new Date(), trustProxy = Number(process.env.TRUST_PROXY) || 0 }) {
+  const proxyHops = trustProxy === true ? 1 : Math.max(0, Math.floor(Number(trustProxy) || 0));
   const db = createDb(dataFile);
   const SECRET = loadSecret(dataDir);
   const limiter = createLimiter();
+
+  // If the secret changed (new COGNICARE_SECRET, lost data/.secret), old PIN tags no longer
+  // match anything. Drop them: those patients are found by the one-time scan at their next
+  // login and tagged again with the current key. The scrypt PIN hashes don't depend on the secret.
+  const PIN_KID = pinKeyId(SECRET);
+  const dropStaleTags = () => {
+    for (const u of db.all('users')) if (u.pin_tag && u.pin_kid !== PIN_KID) db.update('users', u.id, { pin_tag: undefined, pin_kid: undefined });
+  };
+  dropStaleTags();
 
   // ---------------- live events hub (SSE) ----------------
   const clients = new Map(); // userId -> Set<res>
@@ -44,17 +56,17 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
   // ---------------- helpers ----------------
   const publicUser = (u) => {
     if (!u) return null;
-    const { pass_hash, pin_hash, pin_tag, token_v, ...rest } = u;
+    const { pass_hash, pin_hash, pin_tag, pin_kid, token_v, ...rest } = u;
     return rest;
   };
   // One HMAC lookup + one scrypt check, instead of scrypt against every patient.
   // Patients created before pin_tag existed are found by the old scan once, then tagged.
   function findPatientByPin(pin) {
     const tag = pinTag(pin, SECRET);
-    const hit = db.find('users', (u) => u.role === 'patient' && u.pin_tag === tag);
+    const hit = db.find('users', (u) => u.role === 'patient' && u.pin_tag === tag && u.pin_kid === PIN_KID);
     if (hit) return checkSecret(pin, hit.pin_hash) ? hit : null;
-    const legacy = db.find('users', (u) => u.role === 'patient' && !u.pin_tag && checkSecret(pin, u.pin_hash));
-    if (legacy) db.update('users', legacy.id, { pin_tag: tag });
+    const legacy = db.find('users', (u) => u.role === 'patient' && (!u.pin_tag || u.pin_kid !== PIN_KID) && checkSecret(pin, u.pin_hash));
+    if (legacy) db.update('users', legacy.id, { pin_tag: tag, pin_kid: PIN_KID });
     return legacy || null;
   }
   const issueToken = (u) => signToken({ uid: u.id, role: u.role, tv: u.token_v || 0 }, SECRET);
@@ -185,7 +197,7 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
       limiter.fail(key);
       fail(409, 'PIN already in use.', { errors: { pin: 'This PIN is taken — please choose another one.' } });
     }
-    return { pin_hash: hashSecret(pin), pin_tag: pinTag(pin, SECRET) };
+    return { pin_hash: hashSecret(pin), pin_tag: pinTag(pin, SECRET), pin_kid: PIN_KID };
   }
 
   on('POST', '/api/auth/register', null, ({ body, ip }) => {
@@ -458,6 +470,13 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
     if (p.jti && db.find('revoked', (r) => r.jti === p.jti)) return null; // logged out
     return { user: u, token: p };
   }
+  function clientIp(req) {
+    const direct = req.socket.remoteAddress || 'local';
+    if (!proxyHops) return direct;
+    const chain = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    // Fewer entries than proxies means the request didn't come through all of them: use the socket.
+    return chain.length >= proxyHops ? chain[chain.length - proxyHops] : direct;
+  }
   const send = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(obj));
@@ -506,8 +525,7 @@ export function createApp({ dataFile, dataDir, publicDir, now = () => new Date()
         if (route.roles !== '*' && !route.roles.includes(user.role)) return send(res, 403, { error: 'Not allowed for your role.' });
       }
       const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
-      const fwd = trustProxy && req.headers['x-forwarded-for']?.split(',')[0].trim();
-      const ip = fwd || req.socket.remoteAddress || 'local';
+      const ip = clientIp(req);
       const out = await route.handler({ req, url, params, body, user, token, ip });
       send(res, 200, out);
     } catch (e) {
